@@ -1,0 +1,33 @@
+// Builds the arc_ghidra_bridge Ghidra extension.
+//
+// Requires GHIDRA_INSTALL_DIR (env var or -P). Example:
+//   export GHIDRA_INSTALL_DIR=/Applications/ghidra_12.0.1_PUBLIC
+//   gradle
+//
+// This mirrors the stock Ghidra extension buildTemplate.gradle: it delegates
+// all packaging to <ghidra>/support/buildExtension.gradle.
+
+def ghidraInstallDir
+
+if (System.env.GHIDRA_INSTALL_DIR) {
+	ghidraInstallDir = System.env.GHIDRA_INSTALL_DIR
+}
+else if (project.hasProperty("GHIDRA_INSTALL_DIR")) {
+	ghidraInstallDir = project.getProperty("GHIDRA_INSTALL_DIR")
+}
+else {
+	throw new GradleException("GHIDRA_INSTALL_DIR is not defined!")
+}
+
+task distributeExtension {
+	group = "Ghidra"
+	apply from: new File(ghidraInstallDir).getCanonicalPath() + "/support/buildExtension.gradle"
+	dependsOn ':buildExtension'
+}
+
+repositories {
+}
+
+dependencies {
+	// No external deps — the embedded server uses the JDK's com.sun.net.httpserver.
+}

@@ -19,7 +19,6 @@ from typing import Any
 
 import pytest
 
-
 # ── Stub bus ──────────────────────────────────────────────────────────────
 # The real arc EventBus has many concerns (dispatch, ordering, failure
 # isolation). For unit tests we only need to capture what was emitted.
@@ -55,6 +54,37 @@ class StubBuildContext:
     config_snapshot_yaml: str | None = None
     user_gate: Any = None
     bus: Any = None
+
+
+# ── Fake bridge ────────────────────────────────────────────────────────────
+# Stands in for GhidraClient so tools can be tested without a running Ghidra.
+# Records (method, path, params) and returns canned results keyed by path.
+
+class FakeBridge:
+    endpoint = "127.0.0.1:8765"
+    decompile_timeout = 60
+
+    def __init__(self, responses: dict[str, Any] | None = None) -> None:
+        self.responses = responses or {}
+        self.calls: list[tuple[str, str, dict]] = []
+        self.raise_error: Exception | None = None
+
+    def _do(self, method: str, path: str, params: dict) -> Any:
+        self.calls.append((method, path, params))
+        if self.raise_error is not None:
+            raise self.raise_error
+        return self.responses.get(path, {})
+
+    def get(self, path: str, *, timeout: Any = None, **params: Any) -> Any:
+        return self._do("GET", path, params)
+
+    def post(self, path: str, *, timeout: Any = None, **fields: Any) -> Any:
+        return self._do("POST", path, fields)
+
+
+@pytest.fixture
+def fake_bridge() -> FakeBridge:
+    return FakeBridge()
 
 
 @pytest.fixture

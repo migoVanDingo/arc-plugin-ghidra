@@ -1,43 +1,49 @@
+"""Lifecycle: build → session start → tools → session end."""
 from __future__ import annotations
 
-from arc_plugin_example.plugin import ExamplePlugin, build
+from arc_plugin_ghidra.plugin import build
 
 
-def test_build_constructs_plugin_from_config(build_ctx):
-    plugin = build({"greeting": "howdy", "max_shouts": 5}, build_ctx)
-    assert isinstance(plugin, ExamplePlugin)
-    assert plugin.name == "example"
-    # bus binding happens in build()
-    assert plugin._bus is build_ctx.bus
+def test_build_reads_config(build_ctx):
+    plugin = build(
+        {"host": "10.0.0.5", "port": 5000, "decompile_timeout": 30},
+        build_ctx,
+    )
+    assert plugin.name == "ghidra"
+    assert plugin._bridge.endpoint == "10.0.0.5:5000"
+    assert plugin._bridge.decompile_timeout == 30
 
 
-def test_build_applies_defaults(build_ctx):
+def test_build_defaults(build_ctx):
     plugin = build({}, build_ctx)
-    assert plugin._greeting == "hello"
-    assert plugin._max_shouts == 3
+    assert plugin._bridge.endpoint == "127.0.0.1:8765"
 
 
-def test_on_session_start_emits_ready_and_provides_tools(build_ctx, session_ctx):
-    plugin = build({"greeting": "hi", "max_shouts": 2}, build_ctx)
+def test_session_registers_all_tools_with_unique_names(build_ctx, session_ctx):
+    plugin = build({}, build_ctx)
+    assert plugin.provides_tools() == []  # nothing before session start
+
     plugin.on_session_start(session_ctx)
-
-    assert "example.ready" in build_ctx.bus.types()
     tools = plugin.provides_tools()
-    assert len(tools) == 1
-    assert tools[0].name == "example_shout"
+    names = [t.name for t in tools]
+
+    assert len(tools) == 10
+    assert len(set(names)) == len(names)
+    assert all(n.startswith("ghidra_") for n in names)
+    assert "ghidra_current_location" in names
+    assert "ghidra_rename_function" in names
 
 
-def test_on_session_end_drops_tools(build_ctx, session_ctx):
+def test_session_start_emits_ready(build_ctx, session_ctx, bus):
+    plugin = build({}, build_ctx)  # build_ctx.bus is the same bus fixture
+    plugin.on_session_start(session_ctx)
+    assert "ghidra.ready" in bus.types()
+
+
+def test_session_end_clears_tools(build_ctx, session_ctx):
     plugin = build({}, build_ctx)
     plugin.on_session_start(session_ctx)
-    assert plugin.provides_tools()
-    plugin.on_session_end(session_ctx, outcome=None)
+    assert plugin.provides_tools()  # non-empty
+
+    plugin.on_session_end(session_ctx, None)
     assert plugin.provides_tools() == []
-
-
-def test_tick_call_count_is_per_session(build_ctx, session_ctx):
-    plugin = build({}, build_ctx)
-    plugin.on_session_start(session_ctx)
-    assert plugin.tick_call_count() == 1
-    assert plugin.tick_call_count() == 2
-    assert plugin.tick_call_count() == 3

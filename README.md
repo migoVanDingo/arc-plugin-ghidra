@@ -1,119 +1,99 @@
-# arc-plugin-template
+# arc-plugin-ghidra
 
-Template repo for building **out-of-tree arc plugins**: pip-installable
-Python packages that arc auto-discovers via entry points and that contribute
-hooks and/or tools to a session.
+Interactive control of a **running Ghidra UI** from arc. Not headless: it
+attaches to the CodeBrowser the analyst is actively driving, so renames land
+live, and arc can ask "where's the cursor?", pull xrefs/strings, decompile,
+comment, and navigate the analyst's view.
 
-Use this template when you want to ship a plugin that's NOT part of arc's
-main repo — because the integration is personal (a local DB), proprietary
-(a private API), or just opinionated (a research backend you don't want to
-foist on every arc user).
+Two halves:
 
-## What's in the box
+- **`ghidra-extension/`** — a **pure-Java Ghidra extension** that embeds an HTTP
+  server and **auto-starts with the CodeBrowser**. Because it runs inside the
+  JVM, it works under the **normal Ghidra launcher** — no PyGhidra, no Jython,
+  no per-session script. Install once, enable once, done.
+- **`src/arc_plugin_ghidra/`** — the arc plugin: a stdlib-only HTTP client that
+  contributes the `ghidra_*` tools. No third-party runtime dependencies.
 
+## Tools
+
+| Tool | Does |
+|---|---|
+| `ghidra_current_location` | program / address / containing function at the cursor |
+| `ghidra_decompile` | C pseudocode for a function (name, address, or current) |
+| `ghidra_list_functions` | functions, optional name-substring filter |
+| `ghidra_disassemble` | listing at an address for N code units |
+| `ghidra_xrefs` | references to/from a function or address |
+| `ghidra_strings` | defined strings, optional value-substring filter |
+| `ghidra_rename_function` | rename a function (live, undoable) |
+| `ghidra_set_comment` | set/clear eol/pre/post/plate/repeatable comment |
+| `ghidra_create_label` | create a user label at an address |
+| `ghidra_goto` | navigate the analyst's CodeBrowser to a target |
+
+## Setup
+
+### 1. Build the Ghidra extension (once, against YOUR Ghidra)
+
+```bash
+cd ghidra-extension
+export GHIDRA_INSTALL_DIR=/Applications/ghidra_12.0.1_PUBLIC
+export JAVA_HOME=$(/usr/libexec/java_home -v 21)   # JDK 21+
+gradle
+# -> dist/ghidra_<ver>_..._arc_ghidra_bridge.zip
 ```
-arc-plugin-template/
-├── pyproject.toml                  hatch build + arc.plugins entry point
-├── src/arc_plugin_example/
-│   ├── plugin.py                   ExamplePlugin + build() entry point
-│   └── tools/example_tool.py       One tool implementing the Tool protocol
-├── tests/
-│   ├── conftest.py                 StubBus + StubBuildContext fixtures
-│   ├── test_plugin.py              Plugin lifecycle, config, tool wiring
-│   └── test_tool.py                Tool execution, validation, events
-└── docs/PLUGIN_API.md              Pinned public-API surface
+
+A prebuilt zip for Ghidra 12.0.1 is checked in under `ghidra-extension/dist/`.
+Ghidra extensions are version-locked, so rebuild if your Ghidra differs.
+
+### 2. Install + enable in Ghidra (once)
+
+1. **File → Install Extensions → `+`** → pick the `dist/*.zip` → OK.
+2. **Restart Ghidra.**
+3. Open a program (CodeBrowser).
+4. **File → Configure → Developer** → check **ArcGhidraBridgePlugin** → OK.
+
+That's it. The extension now auto-serves on `127.0.0.1:8765` **every session**
+under the normal launcher — you never run a script again.
+
+### 3. arc side (once)
+
+```bash
+pip install -e /path/to/arc-plugin-ghidra   # into arc's venv
+arc plugins                                  # confirm 'ghidra' is enabled
+arc-plugin-ghidra check                      # -> UP 127.0.0.1:8765 (program: ...)
 ```
 
-The example shows the **full** plugin pattern: a plugin that owns
-session-scoped state and contributes tools bound to it. If your plugin only
-ships stateless tools, strip out `on_session_start` and build the tools
-directly in `build()`. See `docs/PLUGIN_API.md` for both shapes.
+arc connects on the first `ghidra_*` tool call. HTTP is stateless, so there's
+nothing to keep alive — the extension survives across arc sessions and Ghidra
+restarts re-arm it automatically.
 
-## Forking workflow
+## Config (`~/.arc/config.yml`)
 
-1. **Use the template on GitHub** (or clone + push to a fresh repo).
+```yaml
+plugins:
+  enabled:
+    - name: ghidra
+      config:
+        host: 127.0.0.1        # extension binds loopback only
+        port: 8765             # must match the extension (arc.bridge.port)
+        timeout: 10            # seconds per normal call
+        decompile_timeout: 60  # seconds for decompilation
+```
 
-2. **Rename the package.** Pick a name like `arc-plugin-<thing>`:
+An entry as small as `- name: ghidra` works — the defaults above apply.
 
-   ```bash
-   # Package directory
-   git mv src/arc_plugin_example src/arc_plugin_<thing>
+The extension's port can be overridden with the JVM property
+`-Darc.bridge.port=NNNN` (set in Ghidra's launch properties); keep the config
+`port` in sync.
 
-   # In pyproject.toml: name, packages, entry-point key + path
-   #   name = "arc-plugin-<thing>"
-   #   [project.entry-points."arc.plugins"]
-   #   <thing> = "arc_plugin_<thing>.plugin:build"
-   #   [tool.hatch.build.targets.wheel]
-   #   packages = ["src/arc_plugin_<thing>"]
-   ```
+## Troubleshooting
 
-   Then update imports in `plugin.py`, `tools/`, and `tests/`.
+- **`arc-plugin-ghidra check` says DOWN** → Ghidra isn't running, no program is
+  open, or the extension isn't enabled. Re-check *Configure → Developer*.
+- **Tool says "bridge not reachable"** → same as above; the message has the steps.
+- **Extension won't install / load** → you built against a different Ghidra
+  version. Rebuild with `GHIDRA_INSTALL_DIR` pointing at the exact install.
 
-3. **Replace the example.** Gut `ExamplePlugin` and `ExampleTool` and write
-   your real plugin. Keep the structural patterns:
-   - `build(config, build_ctx) -> Plugin` is the entry-point contract
-   - `bind_bus(bus)` is optional but expected if you emit events
-   - `on_session_start` / `on_session_end` own resource lifecycle
-   - `provides_tools()` returns tools to merge into the registry
-   - Tools raise `ToolError` for failures; never return error strings
+## Security note
 
-4. **Run tests:**
-
-   ```bash
-   pip install -e ".[dev]"
-   pytest
-   ```
-
-   With the `arc` source checked out next to your plugin, install it as
-   editable too so `from arc.plugin_api import ...` resolves:
-
-   ```bash
-   pip install -e ../arc/v2  # or wherever your arc checkout lives
-   ```
-
-5. **Install into arc.** Once your plugin works in isolation, point arc at
-   it:
-
-   ```bash
-   # In the arc checkout (or wherever you run arc from):
-   pip install -e /path/to/arc-plugin-<thing>
-   ```
-
-   arc's entry-point loader will discover it on next start. Enable it in
-   arc's config (`~/.arc/config.yml`):
-
-   ```yaml
-   plugins:
-     enabled:
-       - name: <thing>
-         enabled: true
-         config:
-           # whatever your build(config, ...) reads
-   ```
-
-## Why a plugin, not just a script?
-
-External plugins are the right shape when:
-
-- The integration owns **session-scoped state** (open DB handle, loaded
-  model, API session). Lifecycle hooks (`on_session_start` /
-  `on_session_end`) give you the right place to acquire and release it.
-- The integration **shouldn't ship with arc itself** — personal corpus,
-  paid API, proprietary data.
-- You want **graceful absence**: if the resource is missing, the plugin
-  emits a `*.disabled` event and the session continues without it. Tools
-  alone can't refuse to register themselves; plugins can.
-
-If you just want to add a stateless tool to arc's built-in set, consider
-upstreaming it instead.
-
-## Compatibility
-
-This template targets the arc plugin API at version **0.1** (`arc.plugin_api`
-shim, entry-point discovery via `arc.plugins`, `provides_tools()`, optional
-`bind_bus(bus)` on tools). See `docs/PLUGIN_API.md` for the pinned surface
-and breakage policy.
-
-## License
-
-MIT — see `LICENSE`. Forks may relicense.
+The extension binds `127.0.0.1` only. This is a dual-use reverse-engineering
+tool for authorized analysis of software you have the right to inspect.
