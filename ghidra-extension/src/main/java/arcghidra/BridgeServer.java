@@ -107,8 +107,10 @@ class BridgeServer {
 				code = 400;
 			}
 			catch (Exception e) {
+				// Log detail server-side; return a generic body so local paths /
+				// stack internals aren't disclosed over the wire.
 				Msg.error(this, "arc bridge route error", e);
-				body = "{\"error\":" + J.q(String.valueOf(e.getMessage())) + "}";
+				body = "{\"error\":\"internal error (see Ghidra log)\"}";
 				code = 500;
 			}
 			byte[] out = body.getBytes(StandardCharsets.UTF_8);
